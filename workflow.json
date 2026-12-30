@@ -1,0 +1,584 @@
+{
+  "name": "Green Cities 2027 - Application screening",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "candidature",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        -256,
+        -672
+      ],
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Criteri v1. Solo regole formali, nessun giudizio sul merito.\nconst registro = $('Read registry').all().map(i => i.json).filter(r => r.id);\nconst inArrivo = $('Webhook').all();\nconst visti = [];\nconst testo = v => (v ?? '').toString().trim();\nreturn inArrivo.map((item, n) => {\n  const b = item.json.body || {};\n  const r = {\n    organization_name: testo(b.organization_name),\n    legal_rep_name: testo(b.legal_rep_name),\n    legal_rep_email: testo(b.legal_rep_email),\n    tax_code: testo(b.tax_code).toUpperCase().replace(/\\s+/g, ''),\n    country: testo(b.country).toUpperCase(),\n    entity_type: testo(b.entity_type),\n    requested_amount: null,\n    has_statute_attached: b.has_statute_attached === true || b.has_statute_attached === 'true',\n    project_title: testo(b.project_title),\n    project_summary: testo(b.project_summary),\n  };\n  const grezzo = testo(b.requested_amount);\n  if (/^\\d+$/.test(grezzo)) r.requested_amount = Number(grezzo);\n\n  const manca = [], fuori = [];\n  const nomi = { organization_name: 'nome ente', legal_rep_name: 'nome del rappresentante', legal_rep_email: 'email del rappresentante', tax_code: 'codice fiscale ente', country: 'Paese', entity_type: 'tipo di ente', project_title: 'titolo del progetto', project_summary: 'riassunto del progetto' };\n  for (const k in nomi) if (!r[k]) manca.push(nomi[k]);\n  if (r.legal_rep_email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(r.legal_rep_email)) manca.push('email valida');\n  if (r.requested_amount === null) manca.push('importo (solo cifre, senza punti)');\n  if (!r.has_statute_attached) manca.push('statuto');\n\n  const okPaese = ['IT','FR','ES','DE'].includes(r.country);\n  const okEnte = r.entity_type.toLowerCase().replace(/\\s+/g, ' ') !== 'azienda privata';\n  const okImporto = r.requested_amount !== null && r.requested_amount >= 5000 && r.requested_amount <= 25000;\n  if (r.country && !okPaese) fuori.push('Paese non previsto dal bando');\n  if (!okEnte) fuori.push('le aziende private non possono partecipare');\n  if (r.requested_amount !== null && !okImporto) fuori.push('importo fuori dai limiti 5000-25000');\n\n  const stato = fuori.length ? 'Non ammissibile' : manca.length ? 'Da integrare' : 'Ammissibile';\n  const scadenza = stato === 'Da integrare' ? new Date(Date.now() + 7*86400000).toISOString().slice(0,10) : '';\n  const motivi = [...fuori, ...manca.map(m => 'manca ' + m)].join('; ');\n  const criteri = 'v1 | paese=' + (okPaese?'ok':'no') + ' | ente=' + (r.entity_type && okEnte?'ok':'no') + ' | importo=' + (okImporto?'ok':'no') + ' | statuto=' + (r.has_statute_attached?'ok':'no') + ' | campi_mancanti=' + manca.length;\n\n  let possibile_doppione = '';\n  if (r.tax_code) {\n    const gia = registro.filter(x => x.tax_code === r.tax_code).map(x => x.codice || ('id ' + x.id));\n    visti.forEach(v => { if (v.tax === r.tax_code) gia.push('riga ' + v.riga + ' di questo invio'); });\n    if (gia.length) possibile_doppione = 'da controllare: ' + gia.join(', ');\n    visti.push({ tax: r.tax_code, riga: n + 1 });\n  }\n\n  let messaggio = 'Domanda ricevuta: supera i controlli formali.';\n  if (stato === 'Da integrare') messaggio = 'Domanda da integrare entro il ' + scadenza + '. ' + motivi + '.';\n  if (stato === 'Non ammissibile') messaggio = 'In base ai criteri formali la domanda risulta non ammissibile: ' + motivi + '. Se pensi sia un errore, scrivi alla Fondazione: una persona ricontrolla.';\n\n  return { json: { ...r, stato, codice: '', motivi, criteri, scadenza, possibile_doppione, messaggio }, pairedItem: { item: n } };\n});"
+      },
+      "name": "Eligibility checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        -672
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "candidature"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Save application",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        416,
+        -672
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map((i, n) => ({ json: { ...i.json, codice: 'CV27-' + String(i.json.id).padStart(3, '0') }, pairedItem: { item: n } }));"
+      },
+      "name": "Assign code",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        -672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "candidature"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "codice": "={{ $json.codice }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "codice",
+              "displayName": "codice",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Save code",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        864,
+        -672
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ codice: $json.codice, stato: $json.stato, messaggio: $json.messaggio }) }}",
+        "options": {}
+      },
+      "name": "Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1088,
+        -864
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.stato }}",
+              "rightValue": "Ammissibile",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Eligible?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1088,
+        -672
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Toglie i dati identificativi da titolo e riassunto. Serve comunque il controllo di una persona.\nconst esc = s => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nreturn $input.all().map((item, n) => {\n  const d = item.json;\n  const pulisci = testoIniziale => {\n    let t = (testoIniziale || '').normalize('NFC');\n    t = t.replace(/[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+/gu, '[EMAIL]');\n    t = t.replace(/([Hh][Tt][Tt][Pp][Ss]?:\\/\\/\\S+|[Ww]{3}\\.\\S+|\\b(?:[A-Za-z0-9-]{2,}\\.)+(?:[a-z]{2,}|[A-Z]{2,})\\b(?:\\/\\S*)?)/g, '[SITO]');\n    t = t.replace(/\\+?\\(?\\d[\\d ()./-]{6,}\\d/g, m => (m.startsWith('+') || m.replace(/\\D/g,'').length >= 9) ? '[TELEFONO]' : m);\n    const togli = (valore, etichetta) => {\n      const v = (valore || '').normalize('NFC').trim();\n      if (v.length < 3) return;\n      const modello = v.split(/\\s+/).map(esc).join('\\\\s+');\n      t = t.replace(new RegExp('(?<![\\\\p{L}\\\\p{N}])' + modello + '(?![\\\\p{L}\\\\p{N}])', 'giu'), etichetta);\n    };\n    togli(d.organization_name, '[ENTE]');\n    togli(d.tax_code, '[CODICE FISCALE]');\n    togli(d.legal_rep_name, '[PERSONA]');\n    (d.legal_rep_name || '').split(/\\s+/).forEach(p => togli(p, '[PERSONA]'));\n    return t;\n  };\n  return { json: { codice: d.codice, country: d.country, requested_amount: d.requested_amount, project_title: pulisci(d.project_title), project_summary: pulisci(d.project_summary), possibile_doppione: d.possibile_doppione || '', approvata: false }, pairedItem: { item: n } };\n});"
+      },
+      "name": "Reviewer sheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        -768
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bozze_schede"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Save draft sheet",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1536,
+        -768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Solo codice, Paese, importo. Simulato: resta nella tabella, non esce dal Mac.\nreturn $input.all().map((i,n) => ({ json: { testo: i.json.codice + ' | ' + i.json.country + ' | ' + i.json.requested_amount + ' EUR' }, pairedItem: { item: n } }));"
+      },
+      "name": "Chat alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        -576
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "avvisi_chat"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Save alert",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1536,
+        -576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Posta in uscita simulata: nessun invio, resta nella tabella email_prova.\nreturn $input.all().filter(i => i.json.legal_rep_email).map((i) => ({ json: { codice: i.json.codice, destinatario: i.json.legal_rep_email, oggetto: 'Città Verdi 2027: ' + i.json.codice, testo: i.json.messaggio } }));"
+      },
+      "name": "Test email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1088,
+        -384
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "email_prova"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Save test email",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1312,
+        -384
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Publish approved",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bozze_schede"
+        },
+        "returnAll": true
+      },
+      "name": "Read drafts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -32,
+        -160
+      ],
+      "alwaysOutputData": false,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().filter(i => i.json.approvata === true).map(i => { const { codice, country, requested_amount, project_title, project_summary } = i.json; return { json: { codice, country, requested_amount, project_title, project_summary } }; });"
+      },
+      "name": "Approved only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        192,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "schede_revisori"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "codice",
+              "keyValue": "={{ $json.codice }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Reviewer table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        416,
+        -160
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Niente messaggio di errore: potrebbe contenere dati personali.\nconst e = $input.first().json;\nreturn [{ json: { flusso: e.workflow?.name || '', nodo: e.execution?.lastNodeExecuted || e.trigger?.error?.node?.name || '', esecuzione: String(e.execution?.id || ''), quando: new Date().toISOString() } }];"
+      },
+      "name": "Technical data only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -32,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "errori"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Save error",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        192,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "candidature"
+        },
+        "returnAll": true
+      },
+      "name": "Read registry",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -32,
+        -672
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligibility checks": {
+      "main": [
+        [
+          {
+            "node": "Save application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save application": {
+      "main": [
+        [
+          {
+            "node": "Assign code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assign code": {
+      "main": [
+        [
+          {
+            "node": "Save code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save code": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Eligible?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Test email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligible?": {
+      "main": [
+        [
+          {
+            "node": "Reviewer sheet",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Chat alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reviewer sheet": {
+      "main": [
+        [
+          {
+            "node": "Save draft sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat alert": {
+      "main": [
+        [
+          {
+            "node": "Save alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test email": {
+      "main": [
+        [
+          {
+            "node": "Save test email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish approved": {
+      "main": [
+        [
+          {
+            "node": "Read drafts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read drafts": {
+      "main": [
+        [
+          {
+            "node": "Approved only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved only": {
+      "main": [
+        [
+          {
+            "node": "Reviewer table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow error": {
+      "main": [
+        [
+          {
+            "node": "Technical data only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Technical data only": {
+      "main": [
+        [
+          {
+            "node": "Save error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read registry": {
+      "main": [
+        [
+          {
+            "node": "Eligibility checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "active": false,
+  "pinData": {}
+}

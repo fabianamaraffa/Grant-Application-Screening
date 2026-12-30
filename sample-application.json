@@ -1,0 +1,12 @@
+{
+  "organization_name": "Demo Gardens Association",
+  "legal_rep_name": "Ada Example",
+  "legal_rep_email": "ada@example.org",
+  "tax_code": "TEST0001",
+  "country": "IT",
+  "entity_type": "APS",
+  "requested_amount": 12000,
+  "has_statute_attached": true,
+  "project_title": "Courtyard garden",
+  "project_summary": "We plant trees and create a shared garden."
+}
